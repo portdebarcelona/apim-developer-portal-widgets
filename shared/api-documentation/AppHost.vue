@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue';
-import {askForSecrets, getValues} from '@azure/api-management-custom-widgets-tools';
+import {getValues} from '@azure/api-management-custom-widgets-tools';
+import {portalContextProvider} from '../data-api/context';
 import {defaults, type LoadedApi, type WidgetValues} from './types';
 import {loadApi} from './load-api';
 import {ApiNavigation, observeNavigation} from './navigation';
@@ -18,14 +19,12 @@ const result = shallowRef<LoadedApi>();
 const viewer = ref<HTMLElement>();
 // A new context is obtained for this widget instance only. It never enters the
 // OpenAPI document or a consumer request and is not saved in browser storage.
-const context = askForSecrets('app');
-// Keep a rejection handler attached even before the first API is selected.
-void context.catch(() => {});
+const getContext = portalContextProvider(new URL(window.location.href).origin);
 const controller = new ApiNavigation(async (id, signal) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
   try {
-    const secrets = await Promise.race([context, new Promise<never>((_, reject) => {
+    const secrets = await Promise.race([getContext(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('El portal no ha proporcionado el contexto de acceso. Recarga la página.')), 15000);
       abort = () => reject(new DOMException('Aborted', 'AbortError'));
       signal.addEventListener('abort', abort, {once: true});

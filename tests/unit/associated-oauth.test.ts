@@ -4,7 +4,7 @@ import {loadApi} from '../../shared/api-documentation/load-api';
 import {defaults} from '../../shared/api-documentation/types';
 
 const root = 'artifacts/apim-doc-deployment-2026-11-23/countries';
-const context = {managementApiUrl: 'https://portal.example/management', apiVersion: '2024-05-01', token: ''};
+const context = {managementApiUrl: 'https://portal.example/mapi', apiVersion: '2023-03-01-preview', token: 'SyntheticFixture', userId: 'fixture'};
 const legacy = {...defaults, tenantId: 'wrong-tenant', clientId: 'wrong-client', scopes: 'wrong-scope', authorizationUrl: 'https://wrong.example/authorize', tokenUrl: 'https://wrong.example/token'};
 const read = (file: string) => JSON.parse(readFileSync(`${root}/${file}.json`, 'utf8'));
 describe.skipIf(!existsSync(`${root}/summary.json`))('regresión con exportaciones reales locales', () => {
@@ -14,8 +14,8 @@ describe.skipIf(!existsSync(`${root}/summary.json`))('regresión con exportacion
       const calls: string[] = [];
       const fetcher = (async (input: any) => {
         const url = new URL(input); calls.push(url.pathname);
-        if (url.pathname.includes('/authorizationServers/')) return new Response(JSON.stringify({properties: read('sp-apim-apbapipre.server')}), {status});
-        return Response.json(url.searchParams.has('export') ? source : {properties: metadata});
+        if (url.pathname.endsWith('/authServers/oauth2')) return new Response(JSON.stringify({value:[{id:'sp-apim-apbapipre',...read('sp-apim-apbapipre.server')}]}), {status});
+        return Response.json(url.searchParams.has('export') ? source : {id,...metadata});
       }) as typeof fetch;
       const api = await loadApi(id, context, legacy, new AbortController().signal, fetcher);
       const expected = structuredClone(source);

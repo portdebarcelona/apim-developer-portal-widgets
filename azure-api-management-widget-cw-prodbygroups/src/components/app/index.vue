@@ -284,24 +284,21 @@ import {computed, inject, nextTick, onMounted, onUnmounted, ref, watch} from "vu
 import type {
   ApiGroup,
   ApiItem,
-  ApimApiListResponse,
   ApimApiRaw,
-  ApimProductListResponse,
   ApimProductRaw,
-  ApimSubscriptionListResponse,
   ApimWidgetSecrets,
   ProductItem,
-  RequestFn,
   ViewMode,
 } from "../../types"
+import type {DataApiClient} from "../../../../shared/data-api/client"
 import {openApi} from "../../utils/navigation"
 import {injectParentStyles} from "../../utils/parentStyles"
 import {resizeWidget} from "../../utils/resizeWidget"
 
 const PAGE_SIZE = 6
 
-const secretsPromise = inject<Promise<ApimWidgetSecrets>>("secretsPromise")
-const requestPromise = inject<Promise<RequestFn>>("requestPromise")
+const getPortalContext = inject<() => Promise<ApimWidgetSecrets>>("getPortalContext")
+const client = inject<DataApiClient>("dataApiClient")
 
 const products = ref<ProductItem[]>([])
 const loading = ref(true)
@@ -504,83 +501,23 @@ function refreshLayout(): void {
   nextTick(resizeWidget)
 }
 
-async function collectPages<T>(
-  request: RequestFn,
-  firstPage: {value?: T[]; nextLink?: string},
-): Promise<T[]> {
-  const items = [...(firstPage.value || [])]
-  let nextLink = firstPage.nextLink
-
-  while (nextLink) {
-    const response = await request(nextLink)
-    if (!response.ok) {
-      throw new Error(`Error al obtener la siguiente página: ${response.status}`)
-    }
-
-    const page = await response.json() as {value?: T[]; nextLink?: string}
-    items.push(...(page.value || []))
-    nextLink = page.nextLink
-  }
-
-  return items
+async function getSubscribedProducts(client: DataApiClient): Promise<Set<string>> {
+  const subscriptions = await client.subscriptions()
+  return new Set(subscriptions.filter(s => String(s.properties.state).toLowerCase() === "active")
+    .map(s => String(s.properties.scope || "").match(/\/products\/([^/]+)$/)?.[1]).filter((s): s is string => !!s))
 }
 
-async function getSubscribedProducts(request: RequestFn, userId: string): Promise<Set<string>> {
-  const subscribedProducts = new Set<string>()
-
-  try {
-    const response = await request(`/users/${encodeURIComponent(userId)}/subscriptions`)
-    if (!response.ok) {
-      return subscribedProducts
-    }
-
-    const json = await response.json() as ApimSubscriptionListResponse
-    const subscriptions = await collectPages(request, json)
-    subscriptions.forEach((subscription) => {
-      const scope = subscription.properties?.scope || ""
-      const productName = scope.split("/products/")[1]
-
-      if (productName) {
-        subscribedProducts.add(productName)
-      }
-    })
-  } catch (exception) {
-    console.warn("Error obteniendo suscripciones del usuario", exception)
-  }
-
-  return subscribedProducts
-}
-
-async function getProductApis(request: RequestFn, productName: string): Promise<ApiItem[]> {
-  try {
-    const response = await request(`/products/${encodeURIComponent(productName)}/apis`)
-
-    if (!response.ok) {
-      console.warn(`Error obteniendo APIs del producto ${productName}`)
-      return []
-    }
-
-    const json = await response.json() as ApimApiListResponse
-    const apis = (await collectPages(request, json)).map(mapApi)
-
-    apis.sort((a, b) =>
-      a.displayName.localeCompare(b.displayName, "es", {sensitivity: "base"}),
-    )
-
-    return apis
-  } catch (exception) {
-    console.warn(`Error obteniendo APIs del producto ${productName}`, exception)
-    return []
-  }
+async function getProductApis(client: DataApiClient, productName: string): Promise<ApiItem[]> {
+  return (await client.productApis(productName)).map(mapApi).sort((a,b) => a.displayName.localeCompare(b.displayName, "es", {sensitivity:"base"}))
 }
 
 async function mapProduct(
   product: ApimProductRaw,
-  request: RequestFn,
+  client: DataApiClient,
   subscribedProducts: Set<string>,
 ): Promise<ProductItem> {
   const properties = product.properties || {}
-  const rawApis = await getProductApis(request, product.name)
+  const rawApis = await getProductApis(client, product.name)
   const apis = groupApisByVersion(rawApis)
   syncSelectedApiVersions(apis)
 
@@ -596,14 +533,14 @@ async function mapProduct(
 }
 
 async function loadProducts(): Promise<void> {
-  if (!secretsPromise || !requestPromise) {
+  if (!getPortalContext || !client) {
     error.value = "Error: no se pudo inicializar el contexto de APIM"
     loading.value = false
     return
   }
 
   try {
-    const [secrets, request] = await Promise.all([secretsPromise, requestPromise])
+    const secrets = await getPortalContext()
 
     if (!secrets.userId) {
       isAuthenticated.value = false
@@ -612,18 +549,10 @@ async function loadProducts(): Promise<void> {
 
     isAuthenticated.value = true
 
-    const subscribedProducts = await getSubscribedProducts(request, secrets.userId)
-    const response = await request("/products")
-
-    if (!response.ok) {
-      error.value = `Error al obtener productos: ${response.status}`
-      return
-    }
-
-    const json = await response.json() as ApimProductListResponse
-    const allProducts = await collectPages(request, json)
+    const subscribedProducts = await getSubscribedProducts(client)
+    const allProducts = await client.listProducts()
     products.value = await Promise.all(
-      allProducts.map((product) => mapProduct(product, request, subscribedProducts)),
+      allProducts.map((product) => mapProduct(product, client, subscribedProducts)),
     )
   } catch (exception) {
     const message = exception instanceof Error ? exception.message : String(exception)

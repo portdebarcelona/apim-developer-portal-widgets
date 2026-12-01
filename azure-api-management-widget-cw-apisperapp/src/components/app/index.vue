@@ -224,25 +224,21 @@
 import {computed, inject, nextTick, onMounted, onUnmounted, ref, watch} from "vue"
 import type {
   ApimApiRaw,
-  ApimListResponse,
-  ApimTagRaw,
   ApplicationApiItem,
   ApplicationApiVersion,
   ApplicationGroups,
   ApplicationGroupRow,
-  RequestFn,
   ViewMode,
 } from "../../types"
+import type {DataApiClient} from "../../../../shared/data-api/client"
 import {openApi} from "../../utils/navigation"
 import {injectParentStyles} from "../../utils/parentStyles"
 import {resizeWidget} from "../../utils/resizeWidget"
 
-const CACHE_KEY = "apim-widget-cache-v4"
-const CACHE_TTL = 5 * 60 * 1000
 const CONCURRENCY = 30
 const PAGE_SIZE = 6
 
-const requestPromise = inject<Promise<RequestFn>>("requestPromise")
+const client = inject<DataApiClient>("dataApiClient")
 
 const groups = ref<ApplicationGroups>({})
 const loading = ref(true)
@@ -468,108 +464,20 @@ async function runWithConcurrency<T>(
   await Promise.all(workers)
 }
 
-async function collectPages<T>(
-  request: RequestFn,
-  firstPage: ApimListResponse<T>,
-): Promise<T[]> {
-  const items = [...(firstPage.value || [])]
-  let nextLink = firstPage.nextLink
-
-  while (nextLink) {
-    const response = await request(nextLink)
-    if (!response.ok) {
-      throw new Error(`Error al obtener la siguiente página: ${response.status}`)
-    }
-
-    const page = await response.json() as ApimListResponse<T>
-    items.push(...(page.value || []))
-    nextLink = page.nextLink
-  }
-
-  return items
-}
-
-function readCache(): ApplicationGroups | null {
-  try {
-    const cached = sessionStorage.getItem(CACHE_KEY)
-    if (!cached) {
-      return null
-    }
-
-    const parsed = JSON.parse(cached) as {data?: {groups?: ApplicationGroups}; ts?: number}
-    if (!parsed.ts || Date.now() - parsed.ts >= CACHE_TTL) {
-      return null
-    }
-
-    return parsed.data?.groups || null
-  } catch {
-    return null
-  }
-}
-
-function writeCache(nextGroups: ApplicationGroups): void {
-  try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify({
-      data: {groups: nextGroups},
-      ts: Date.now(),
-    }))
-  } catch {
-    // Ignore storage restrictions.
-  }
-}
-
-async function loadTagsForApi(request: RequestFn, api: ApimApiRaw): Promise<string[]> {
-  try {
-    const response = await request(`/apis/${encodeURIComponent(api.name)}/tags`)
-    if (!response.ok) {
-      return []
-    }
-
-    const json = await response.json() as ApimListResponse<ApimTagRaw>
-    const tags = await collectPages(request, json)
-
-    return tags
-      .map((tag) => tag.properties?.displayName || tag.name || "")
-      .filter((tagName) => tagName.startsWith("app:"))
-      .map((tagName) => tagName.slice(4))
-      .filter(Boolean)
-  } catch (exception) {
-    console.warn(`Error loading tags for API ${api.name}:`, exception)
-    return []
-  }
-}
-
 async function loadApis(): Promise<void> {
-  const cachedGroups = readCache()
-  if (cachedGroups) {
-    groups.value = cachedGroups
-    syncSelectedVersions(cachedGroups)
-    loading.value = false
-    nextTick(resizeWidget)
-    return
-  }
-
-  if (!requestPromise) {
+  if (!client) {
     error.value = "Error: no se pudo inicializar el contexto de APIM"
     loading.value = false
     return
   }
 
   try {
-    const request = await requestPromise
-    const response = await request("/apis")
-
-    if (!response.ok) {
-      error.value = `Error al obtener APIs: ${response.status}`
-      return
-    }
-
-    const json = await response.json() as ApimListResponse<ApimApiRaw>
-    const allApis = await collectPages(request, json)
+    const catalog = await client.applicationCatalog()
+    const allApis = catalog.apis
     const groupsMap: Record<string, Map<string, ApplicationApiItem>> = {}
 
     await runWithConcurrency(allApis, CONCURRENCY, async (api) => {
-      const appNames = await loadTagsForApi(request, api)
+      const appNames = [...(catalog.tags.get(api.name) || [])].filter(tag => tag.startsWith("app:")).map(tag => tag.slice(4)).filter(Boolean)
       const groupKey = getApiGroupKey(api)
       const displayName = getApiDisplayName(api)
       const version = getApiVersion(api)
@@ -607,7 +515,6 @@ async function loadApis(): Promise<void> {
     const finalGroups = finalizeGroups(groupsMap)
     groups.value = finalGroups
     syncSelectedVersions(finalGroups)
-    writeCache(finalGroups)
   } catch (exception) {
     const message = exception instanceof Error ? exception.message : String(exception)
     error.value = `Error: ${message}`

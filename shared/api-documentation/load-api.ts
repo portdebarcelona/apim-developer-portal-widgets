@@ -1,18 +1,30 @@
 import type {Secrets} from '@azure/api-management-custom-widgets-tools';
 import type {ApiMetadata, AssociatedOAuth, JsonObject, LoadedApi, WidgetValues} from './types';
 import {normalizeSecurity} from './security';
+import {createDataApiClient, DataApiError} from '../data-api/client';
 
-export type PortalContext = Pick<Secrets, 'managementApiUrl' | 'apiVersion' | 'token'>;
+export type PortalContext = Pick<Secrets, 'managementApiUrl' | 'apiVersion' | 'token' | 'userId'>;
 export type Fetch = typeof fetch;
 
-export function portalRequest(context: PortalContext, fetcher: Fetch = fetch) {
-  return (path: string, signal: AbortSignal, query: Record<string, string> = {}) => {
-    // All management paths are generated locally; never follow an export URL with
-    // the management token or accept an arbitrary management host from OpenAPI.
-    const url = new URL(context.managementApiUrl.replace(/\/$/, '') + path);
-    url.search = new URLSearchParams({...query, 'api-version': context.apiVersion}).toString();
-    return fetcher(url.href, {signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: 'no-store', credentials: 'omit',
-      headers: context.token ? {Authorization: context.token} : {}, redirect: 'error'});
+export function portalRequest(context: PortalContext, fetcher: Fetch = fetch, apiId: string) {
+  const client=createDataApiClient(async()=>context,globalThis.location.origin,fetcher);
+  let servers: Promise<JsonObject[]> | undefined;
+  return async (path: string, signal: AbortSignal, query: Record<string, string> = {}) => {
+    if(path===`/apis/${encodeURIComponent(apiId)}`) {
+      const body=query.export==='true'?await client.exportApi(apiId,signal):{properties:(await client.api(apiId,signal)).properties};
+      return Response.json(body);
+    }
+    if(path==='/authorizationServers' || /^\/authorizationServers\/[^/]+$/.test(path)) {
+      servers??=client.oauthServers(apiId,signal);
+      const all: JsonObject[]=(await servers).map(server=>({...server,grantTypes:(server.grantTypes??[]).map((grant:string)=>
+        ({authorization_code:'authorizationCode',authorizationCodeWithPkce:'authorizationCode',authorization_code_with_pkce:'authorizationCode',client_credentials:'clientCredentials'}[grant]??grant))}));
+      if(path==='/authorizationServers')return Response.json({value:all.map(server=>({id:server.id,name:server.id.split('/').pop(),properties:server}))});
+      const id=decodeURIComponent(path.split('/').pop()!);
+      const matches=all.filter(server=>server.id===id || server.id.split('/').pop()===id);
+      if(matches.length!==1)throw new DataApiError('invalid-response');
+      return Response.json({properties:matches[0]});
+    }
+    throw new DataApiError('unsafe-url');
   };
 }
 
@@ -96,12 +108,15 @@ async function associatedOAuth(metadata: ApiMetadata, document: JsonObject, valu
 
 export async function loadApi(apiId: string, context: PortalContext, values: WidgetValues,
   signal: AbortSignal, fetcher: Fetch = fetch): Promise<LoadedApi> {
-  const request = portalRequest(context, fetcher);
+  const request = portalRequest(context, fetcher, apiId);
   const [exportResult, metadataResult] = await Promise.allSettled([
     request(`/apis/${encodeURIComponent(apiId)}`, signal, {export: 'true', format: 'openapi+json'}),
     request(`/apis/${encodeURIComponent(apiId)}`, signal),
   ]);
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (exportResult.status === 'rejected' && exportResult.reason instanceof DataApiError && exportResult.reason.kind === 'invalid-response') {
+    throw new Error('La respuesta no contiene un documento OpenAPI válido.');
+  }
   if (exportResult.status === 'rejected' || !exportResult.value.ok) {
     throw new Error('No se pudo cargar la documentación de esta API. Comprueba tu sesión y vuelve a intentarlo.');
   }

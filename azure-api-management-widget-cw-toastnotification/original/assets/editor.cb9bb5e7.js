@@ -1,0 +1,1 @@
+import{f as o,_ as n,c as s,g as t,d as a,e as i}from"./_plugin-vue_export-helper.2ed6dd8d.js";const r=o({name:"EditorComponent"}),c={class:"editor"};function p(f,e,l,m,_,u){return a(),s("div",c,[...e[0]||(e[0]=[t("h3",null,"Custom Notification Settings",-1),t("p",null,"This widget does not have configurable settings.",-1)])])}const d=n(r,[["render",p]]);i(d).mount("#root");

@@ -35,7 +35,7 @@ async function setup(page: Page, baseURL: string, unavailable = false, oauthStat
     window.postMessage = ((data: any, ...args: any[]) => {
       const message = data?.askForSecretsMSAPIM;
       if (message && !message.managementApiUrl) post({askForSecretsMSAPIM: {
-        managementApiUrl: `${origin}/management`, apiVersion: '2024-05-01', token: 'PortalContextToken',
+        managementApiUrl: `${origin}/mapi`, apiVersion: '2024-05-01', token: 'PortalContextToken', userId:'fixture',
         parentLocation: {href: location.href, origin},
       }}, '*');
       else post(data, ...args as [string]);
@@ -44,21 +44,19 @@ async function setup(page: Page, baseURL: string, unavailable = false, oauthStat
     localStorage.setItem('authorized', JSON.stringify({apiKeyHeader: {value: 'stale-key', schema: {type: 'apiKey', name: 'Ocp-Apim-Subscription-Key', in: 'header'}}}));
     localStorage.setItem('scalar-reference-auth', JSON.stringify({apiKeyHeader: {value: 'stale-key'}}));
   }, {origin: baseURL});
-  await page.route('**/management/**', async route => {
+  await page.route('**/developer/**', async route => {
     const cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, OPTIONS'};
     if (route.request().method() === 'OPTIONS') {await route.fulfill({status: 204, headers: cors}); return;}
     const url = new URL(route.request().url()); managementCalls.push(url.pathname);
     expect(route.request().headers().authorization).toBe('PortalContextToken');
-    if (url.pathname.endsWith('/authorizationServers')) {
-      await route.fulfill({headers: cors, status: serverViaList ? 200 : 403, json: {value: serverViaList ? [
-        {name: 'unrelated-server', properties: {clientId: 'wrong-client'}},
-        {name: 'sp-apim-apbapipre', properties: {clientId: 'api-specific-client', grantTypes: ['authorizationCode'],
-          authorizationEndpoint: 'http://127.0.0.1:3199/authorize', tokenEndpoint: 'http://127.0.0.1:3199/token'}},
-      ] : []}}); return;
-    }
-    if (url.pathname.includes('/authorizationServers/')) {
-      await route.fulfill({status: oauthStatus, headers: cors, json: {properties: {clientId: 'api-specific-client', grantTypes: ['authorizationCode'],
-        authorizationEndpoint: 'http://127.0.0.1:3199/authorize', tokenEndpoint: 'http://127.0.0.1:3199/token'}}}); return;
+    if (url.pathname.endsWith('/authServers/oauth2')) {
+      const apiId=decodeURIComponent(url.pathname.split('/').at(-3)!);
+      const serverId=apiId===ids.oauth?'api-oauth':'sp-apim-apbapipre';
+      await route.fulfill({headers:cors,status:oauthStatus,json:{value:[
+        ...(serverViaList?[{id:'unrelated-server',clientId:'wrong-client'}]:[]),
+        {id:serverId,clientId:'api-specific-client',grantTypes:['authorization_code'],
+          authorizationEndpoint:'http://127.0.0.1:3199/authorize',tokenEndpoint:'http://127.0.0.1:3199/token'},
+      ]}});return;
     }
     const id = decodeURIComponent(url.pathname.split('/').pop()!);
     if (url.searchParams.has('export')) {
@@ -70,11 +68,11 @@ async function setup(page: Page, baseURL: string, unavailable = false, oauthStat
       await route.fulfill({headers: cors, json: spec}); return;
     }
     if (unavailable) {await route.fulfill({headers: cors, status: 403, json: {}}); return;}
-    await route.fulfill({headers: cors, json: {properties: {subscriptionRequired: id === ids.echo || id === ids.custom,
+    await route.fulfill({headers: cors, json: {id,subscriptionRequired: id === ids.echo || id === ids.custom,
       ...(id === ids.custom ? {subscriptionKeyParameterNames: {header: 'X-Custom-Subscription', query: 'custom-sub'}} : {}),
       ...(id === ids.oauth ? {authenticationSettings: {oAuth2AuthenticationSettings: [{authorizationServerId: 'api-oauth', scope: 'api.read'}]}} : {}),
       ...(id === ids.countries ? {authenticationSettings: {oAuth2: {authorizationServerId: 'sp-apim-apbapipre', scope: countryScope}}} : {}),
-    }}});
+    }});
   });
   await page.route('http://127.0.0.1:3199/**', async route => {
     requests.push({url: route.request().url(), headers: route.request().headers()});
@@ -130,7 +128,7 @@ test('PTP no pide claves ni envía credenciales heredadas', async ({page, baseUR
   expect(outgoing.headers.authorization).toBeUndefined();
   expect(outgoing.headers['ocp-apim-subscription-key']).toBeUndefined();
   expect(new URL(outgoing.url).searchParams.has('subscription-key')).toBe(false);
-  expect(managementCalls.some(path => path.includes('authorizationServers'))).toBe(false);
+  expect(managementCalls.some(path => path.includes('/authServers/oauth2'))).toBe(false);
   expect(errors).toEqual([]);
 });
 
@@ -183,8 +181,8 @@ test('COUNTRIES recupera OAuth configurado y Try it cuando el servidor devuelve 
   expect(errors).toEqual([]);
 });
 
-test('COUNTRIES resuelve el servidor por coincidencia exacta en la colección si falla el detalle', async ({page, baseURL}, testInfo) => {
-  const {open, errors} = await setup(page, baseURL!, false, 403, true, true);
+test('COUNTRIES selecciona el servidor asociado en la colección específica de la API, nunca el primero', async ({page, baseURL}, testInfo) => {
+  const {open, errors} = await setup(page, baseURL!, false, 200, true, true);
   await open(ids.countries);
   await expect(page.getByText(/envío de peticiones está deshabilitado/)).toHaveCount(0);
   if (testInfo.project.name === 'swagger') {
@@ -215,8 +213,8 @@ for (const status of [200, 403]) test(`COUNTRIES conserva OAuth exportado sin fa
   if (testInfo.project.name === 'swagger') await expect(page.getByRole('button', {name: 'Authorize', exact: true})).toHaveCount(0);
   await page.evaluate(id => {location.hash = `api=${id}`;}, ids.countries);
   await expect(page.getByRole('heading', {name: new RegExp(`^${ids.countries} documentation`)}).first()).toBeVisible();
-  expect(managementCalls.filter(path => path.includes('authorizationServers'))).toEqual([
-    '/management/authorizationServers/sp-apim-apbapipre', '/management/authorizationServers/sp-apim-apbapipre',
+  expect(managementCalls.filter(path => path.includes('/authServers/oauth2'))).toEqual([
+    `/developer/users/fixture/apis/${ids.countries}/authServers/oauth2`, `/developer/users/fixture/apis/${ids.countries}/authServers/oauth2`,
   ]);
   expect(errors).toEqual([]);
 });
@@ -236,7 +234,7 @@ test('OAuth asociado se conserva sin claves de suscripción ni scopes de otra AP
     await expect.poll(async () => page.getByRole('combobox', {name: 'Client ID', exact: true}).evaluate(element =>
       (element as HTMLInputElement).value ?? element.textContent)).toBe('api-specific-client');
   }
-  expect(managementCalls.filter(path => path.includes('authorizationServers'))).toEqual(['/management/authorizationServers/api-oauth']);
+  expect(managementCalls.filter(path => path.includes('/authServers/oauth2'))).toEqual([`/developer/users/fixture/apis/${ids.oauth}/authServers/oauth2`]);
   expect(errors).toEqual([]);
 });
 
@@ -274,7 +272,7 @@ test('iframe sandbox existente conserva carga y navegación con el hash propagad
   await page.route('**/harness.html', route => route.fulfill({contentType: 'text/html', body: `<!doctype html><html><body>
     <script>addEventListener('message', event => {
       if(event.data?.askForSecretsMSAPIM) event.source.postMessage({askForSecretsMSAPIM:{
-        managementApiUrl: ${JSON.stringify(`${baseURL}/management`)}, apiVersion:'2024-05-01', token:'PortalContextToken',
+        managementApiUrl: ${JSON.stringify(`${baseURL}/mapi`)}, apiVersion:'2024-05-01', token:'PortalContextToken',userId:'fixture',
         parentLocation:{href:location.href,origin:location.origin}
       }},'*');
     });</script><iframe title="Widget" sandbox="allow-scripts allow-forms allow-popups${testInfo.project.name === 'scalar' ? ' allow-same-origin' : ''}" src="${iframeUrl.href.replaceAll('&', '&amp;')}"></iframe>
@@ -301,7 +299,7 @@ for (const sandbox of [false, true]) test(`Authorize OAuth abre el proveedor con
     await page.route('**/harness.html', route => route.fulfill({contentType: 'text/html', body: `<!doctype html><html><body>
       <script>addEventListener('message', event => {
         if(event.data?.askForSecretsMSAPIM) event.source.postMessage({askForSecretsMSAPIM:{
-          managementApiUrl:${JSON.stringify(`${baseURL}/management`)},apiVersion:'2024-05-01',token:'PortalContextToken',
+          managementApiUrl:${JSON.stringify(`${baseURL}/mapi`)},apiVersion:'2024-05-01',token:'PortalContextToken',userId:'fixture',
           parentLocation:{href:location.href,origin:location.origin}
         }},'*');
       });</script><iframe title="Widget" style="width:1200px;height:1000px" sandbox="allow-scripts allow-forms allow-popups" src="${iframeUrl.href}"></iframe>
