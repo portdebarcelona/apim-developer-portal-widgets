@@ -1,0 +1,42 @@
+{
+  "capturedAt": "2026-11-30T14:07:48.487Z",
+  "origin": "https://apim-cmn-pre.developer.azure-api.net",
+  "widget": "cw-toastnotification",
+  "files": [
+    {
+      "file": "index.html",
+      "bytes": 526,
+      "sha256": "1d262e8f929048a9b07a4d431ecf7c6f16d3d8b38b4d04442031a2f27d628502"
+    },
+    {
+      "file": "editor.html",
+      "bytes": 414,
+      "sha256": "2477940f8a22ebb805ca792426097c28ceef6dbf248cb81b83ef4f44d05d708d"
+    },
+    {
+      "file": "config.msapim.json",
+      "bytes": 94,
+      "sha256": "7dd6fe47a852921aa226132b3412f0a930e798b9a8c8dc604d9b14f0e09c57bf"
+    },
+    {
+      "file": "assets/index.e812882c.js",
+      "bytes": 3173,
+      "sha256": "da497e49db4bebe8cb9665a4232083b7f0b8e3c7df469b1e37bc2331d73cf5a8"
+    },
+    {
+      "file": "assets/_plugin-vue_export-helper.2ed6dd8d.js",
+      "bytes": 60221,
+      "sha256": "c0f3241499cb168074fdf09937334e2b7fd89c6fd0f8e813c86e9b774c37edea"
+    },
+    {
+      "file": "assets/editor.cb9bb5e7.js",
+      "bytes": 378,
+      "sha256": "293c01c4ff3cf1337e3ae9ed5af1f1633886c5e1c6c80e051199cb596682c7ce"
+    },
+    {
+      "file": "assets/index.6c1365a2.css",
+      "bytes": 1389,
+      "sha256": "6c1365a237adba8867c58be338f29439463242f3f29610bf3be82f95dd08c021"
+    }
+  ]
+}

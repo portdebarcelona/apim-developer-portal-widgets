@@ -123,7 +123,7 @@ describe('normalización compartida', () => {
 });
 
 describe('carga del portal sin credenciales administrativas nuevas', () => {
-  const context = {managementApiUrl: 'https://portal.example/management', apiVersion: '2024-05-01', token: 'PortalContextToken'};
+  const context = {managementApiUrl: 'https://portal.example/mapi', apiVersion: '2023-03-01-preview', token: 'PortalContextToken', userId: 'fixture'};
   const signal = () => new AbortController().signal;
   function mock(metadata: any, server: any = {}, metadataStatus = 200) {
     const calls: string[] = [];
@@ -132,8 +132,8 @@ describe('carga del portal sin credenciales administrativas nuevas', () => {
       expect(init.headers.Authorization).toBe(context.token);
       expect(init.cache).toBe('no-store');
       const parsed = new URL(url);
-      const data = parsed.searchParams.has('export') ? base() : parsed.pathname.includes('authorizationServers/') ? {properties: server} : {properties: metadata};
-      return new Response(JSON.stringify(data), {status: parsed.searchParams.has('export') || parsed.pathname.includes('authorizationServers/') ? 200 : metadataStatus});
+      const data = parsed.searchParams.has('export') ? base() : parsed.pathname.endsWith('/authServers/oauth2') ? {value: [{id:'associated',...server}]} : {id: decodeURIComponent(parsed.pathname.split('/').pop()!),...metadata};
+      return new Response(JSON.stringify(data), {status: parsed.searchParams.has('export') || parsed.pathname.endsWith('/authServers/oauth2') ? 200 : metadataStatus});
     };
     return {calls, fetcher: fetcher as typeof fetch};
   }
@@ -148,7 +148,7 @@ describe('carga del portal sin credenciales administrativas nuevas', () => {
     const {calls, fetcher} = mock({subscriptionRequired: false, authenticationSettings: {[kind]: kind === 'oAuth2' ? association : [association]}},
       {authorizationEndpoint: 'https://id.example/authorize', tokenEndpoint: 'https://id.example/token', clientId: 'api-client', grantTypes: ['authorizationCode']});
     const api = await loadApi('OAuthApi', context, {...defaults, clientId: 'old-client', scopes: 'wrong-scope'}, signal(), fetcher);
-    expect(calls).toHaveLength(3); expect(calls[2]).toContain('/authorizationServers/associated?');
+    expect(calls).toHaveLength(3); expect(calls[2]).toContain('/apis/OAuthApi/authServers/oauth2?');
     expect(api.oauth?.clientId).toBe('api-client'); expect(api.oauth?.scopes).toEqual(['api.read']);
     expect(JSON.stringify(api.document)).not.toContain(context.token);
     expect(JSON.stringify(api.document)).not.toContain('old-client');
@@ -177,10 +177,10 @@ describe('carga del portal sin credenciales administrativas nuevas', () => {
   it('403 del servidor OAuth conserva el cliente configurado y permite probar la API asociada', async () => {
     const fetcher = (async (value: any) => {
       const url = new URL(value);
-      if (url.pathname.includes('/authorizationServers/')) return new Response('{}', {status: 403});
-      return new Response(JSON.stringify(url.searchParams.has('export') ? base() : {properties: {
+      if (url.pathname.endsWith('/authServers/oauth2')) return new Response('{}', {status: 403});
+      return new Response(JSON.stringify(url.searchParams.has('export') ? base() : {id:'OAuthApi',
         subscriptionRequired: false, authenticationSettings: {oAuth2: {authorizationServerId: 'associated', scope: 'this-api-scope'}},
-      }}));
+      }));
     }) as typeof fetch;
     const api = await loadApi('OAuthApi', context, {...defaults, tenantId: 'configured-tenant', clientId: 'configured-client', scopes: 'wrong-scope'}, signal(), fetcher);
     expect(api.oauth?.clientId).toBe('configured-client');
@@ -194,19 +194,18 @@ describe('carga del portal sin credenciales administrativas nuevas', () => {
     const calls: string[] = [];
     const fetcher = (async (input: any) => {
       const url = new URL(input); calls.push(url.pathname);
-      if (url.pathname.endsWith('/authorizationServers/associated')) return new Response('{}', {status: 403});
-      if (url.pathname.endsWith('/authorizationServers')) return Response.json({value: [
-        {name: 'unrelated', properties: {authorizationEndpoint: 'https://wrong.example', tokenEndpoint: 'https://wrong.example', clientId: 'wrong'}},
-        {name: 'associated', properties: {authorizationEndpoint: 'https://id.example/authorize', tokenEndpoint: 'https://id.example/token', clientId: 'verified-client', grantTypes: ['authorizationCode']}},
+      if (url.pathname.endsWith('/authServers/oauth2')) return Response.json({value: [
+        {id: 'unrelated', authorizationEndpoint: 'https://wrong.example', tokenEndpoint: 'https://wrong.example', clientId: 'wrong'},
+        {id: 'associated', authorizationEndpoint: 'https://id.example/authorize', tokenEndpoint: 'https://id.example/token', clientId: 'verified-client', grantTypes: ['authorization_code']},
       ]});
-      return Response.json(url.searchParams.has('export') ? base() : {properties: {subscriptionRequired: false,
-        authenticationSettings: {oAuth2: {authorizationServerId: 'associated', scope: 'this-api-scope'}}}});
+      return Response.json(url.searchParams.has('export') ? base() : {id:'COUNTRIES',subscriptionRequired: false,
+        authenticationSettings: {oAuth2: {authorizationServerId: 'associated', scope: 'this-api-scope'}}});
     }) as typeof fetch;
     const api = await loadApi('COUNTRIES', context, defaults, signal(), fetcher);
     expect(api.oauth?.clientId).toBe('verified-client');
     expect(api.oauth?.scopes).toEqual(['this-api-scope']);
     expect(JSON.stringify(api.document)).not.toContain('wrong');
-    expect(calls).toContain('/management/authorizationServers');
+    expect(calls).toContain('/developer/users/fixture/apis/COUNTRIES/authServers/oauth2');
   });
 });
 

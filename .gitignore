@@ -16,3 +16,11 @@ playwright-report/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local diagnostics, recovery evidence and unrelated BFF (not widget source)
+/artifacts/
+/apps/
+/azure-api-management-widget-cw-toastnotification/deployment/
+/azure-api-management-widget-cw-toastnotification/poc-build-manifest.json
+**/__pycache__/
+**/*.pyc

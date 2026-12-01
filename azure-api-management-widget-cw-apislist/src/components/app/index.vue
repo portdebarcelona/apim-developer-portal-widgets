@@ -251,7 +251,8 @@
 
 <script setup lang="ts">
 import {computed, inject, nextTick, onMounted, onUnmounted, ref, watch} from "vue"
-import type {ApiGroup, ApiItem, ApimApiListResponse, ApimApiRaw, RequestFn, ViewMode} from "../../types"
+import type {ApiGroup, ApiItem, ApimApiRaw, ViewMode} from "../../types"
+import type {DataApiClient} from "../../../../shared/data-api/client"
 import {openApi} from "../../utils/navigation"
 import {injectParentStyles} from "../../utils/parentStyles"
 import {resizeWidget} from "../../utils/resizeWidget"
@@ -259,7 +260,7 @@ import {sanitizeHtml} from "../../utils/sanitizeHtml"
 
 const PAGE_SIZE = 6
 
-const requestPromise = inject<Promise<RequestFn>>("requestPromise")
+const client = inject<DataApiClient>("dataApiClient")
 
 const apis = ref<ApiItem[]>([])
 const loading = ref(true)
@@ -416,45 +417,15 @@ function shouldShowEllipsis(page: number): boolean {
   return page === currentPage.value - 2 || page === currentPage.value + 2
 }
 
-async function collectApiPages(
-  request: RequestFn,
-  firstPage: ApimApiListResponse,
-): Promise<ApimApiRaw[]> {
-  const items = [...(firstPage.value || [])]
-  let nextLink = firstPage.nextLink
-
-  while (nextLink) {
-    const response = await request(nextLink)
-    if (!response.ok) {
-      throw new Error(`Error al obtener la siguiente página de APIs: ${response.status}`)
-    }
-
-    const page = await response.json() as ApimApiListResponse
-    items.push(...(page.value || []))
-    nextLink = page.nextLink
-  }
-
-  return items
-}
-
 async function loadApis(): Promise<void> {
-  if (!requestPromise) {
+  if (!client) {
     error.value = "Error: no se pudo inicializar el contexto de APIM"
     loading.value = false
     return
   }
 
   try {
-    const request = await requestPromise
-    const response = await request("/apis")
-
-    if (!response.ok) {
-      error.value = `Error al obtener APIs: ${response.status}`
-      return
-    }
-
-    const json = await response.json() as ApimApiListResponse
-    const items = (await collectApiPages(request, json)).map(mapApi)
+    const items = (await client.listApis()).map(mapApi)
 
     items.sort((a, b) =>
       a.displayName.localeCompare(b.displayName, "es", {sensitivity: "base"}),
